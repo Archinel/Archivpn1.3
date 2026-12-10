@@ -24,8 +24,11 @@ jobs:
 
       
 
-      - name: Installer SDK 34 + NDK
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;${NDK_VERSION}"
+      - name: Installer SDK 34 + 
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;${NDK_VERSION}"
+
 
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }   # cache Gradle inclus
