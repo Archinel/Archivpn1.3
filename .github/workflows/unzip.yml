@@ -1,0 +1,21 @@
+name: Unzip project
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          unzip -q Archivpn.zip
+          cp Archivpn/.github/workflows/build-apk.yml build-apk.yml.txt
+          rm -rf Archivpn/.github
+          shopt -s dotglob
+          cp -r Archivpn/* .
+          rm -rf Archivpn Archivpn.zip
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -A
+          git commit -m "Import Archivpn project"
+          git push
