@@ -15,7 +15,7 @@ import androidx.core.content.ContextCompat
 import com.archivpn.app.ui.AppRoot
 import com.archivpn.app.ui.ArchivpnTheme
 import com.archivpn.app.ui.MainViewModel
-import com.archivpn.app.vpn.ArchivpnVpnService
+import com.archivpn.app.vpn.ArchiVpnService
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
     private fun connect() {
         val p = vm.selected() ?: run { vm.msg.value = "Aucun profil sélectionné"; return }
         if (vm.remoteState.value.maintenance) { vm.msg.value = vm.remoteState.value.message.ifBlank { "Maintenance en cours" }; return }
+        if (p.isExpired()) { vm.msg.value = "Cette configuration a expiré. Contactez l'administrateur."; return }
         if (vm.isDisabled(p)) { vm.msg.value = "Ce protocole est désactivé par l'administrateur"; return }
         val i = VpnService.prepare(this)
         if (i != null) vpnPerm.launch(i) else startVpn()
@@ -57,11 +58,11 @@ class MainActivity : ComponentActivity() {
 
     private fun startVpn() {
         val p = vm.selected() ?: return
-        ContextCompat.startForegroundService(this, Intent(this, ArchivpnVpnService::class.java)
-            .setAction(ArchivpnVpnService.ACTION_START).putExtra(ArchivpnVpnService.EXTRA_PROFILE, p.id))
+        ContextCompat.startForegroundService(this, Intent(this, ArchiVpnService::class.java)
+            .setAction(ArchiVpnService.ACTION_START).putExtra(ArchiVpnService.EXTRA_PROFILE, p.id))
     }
 
     private fun stopVpn() {
-        startService(Intent(this, ArchivpnVpnService::class.java).setAction(ArchivpnVpnService.ACTION_STOP))
+        startService(Intent(this, ArchiVpnService::class.java).setAction(ArchiVpnService.ACTION_STOP))
     }
 }

@@ -71,13 +71,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         try { servers.value = RemoteApi.listServers() } catch (e: Exception) { msg.value = e.message }
     }
 
-    fun generate(selected: List<Profile>, target: String, locked: Boolean) {
-        exportText.value = if (selected.isEmpty()) "" else ConfigCodec.export(selected, target.ifBlank { null }, locked)
+    fun generate(selected: List<Profile>, target: String, locked: Boolean, days: Int = 0) {
+        exportText.value = if (selected.isEmpty()) "" else ConfigCodec.export(selected, target.ifBlank { null }, locked, days)
     }
 
-    fun publish(p: Profile, target: String, locked: Boolean) = viewModelScope.launch(Dispatchers.IO) {
+    fun publish(p: Profile, target: String, locked: Boolean, days: Int = 0) = viewModelScope.launch(Dispatchers.IO) {
         try {
-            val cfg = ConfigCodec.export(listOf(p), target.ifBlank { null }, locked)
+            val cfg = ConfigCodec.export(listOf(p), target.ifBlank { null }, locked, days)
             RemoteApi.upsertServer(p.id, p.name, cfg, target.ifBlank { null })
             msg.value = "Serveur publié"; refreshServers()
         } catch (e: Exception) { msg.value = "Échec publication : ${e.message}" }

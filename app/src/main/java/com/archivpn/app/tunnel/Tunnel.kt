@@ -10,6 +10,8 @@ import java.net.Socket
 interface Tunnel {
     fun start()
     fun stop()
+    /** Faux quand la connexion sous-jacente est tombée (sert à la reconnexion automatique). */
+    fun isAlive(): Boolean = true
     companion object {
         const val SOCKS_PORT = 10808
         fun create(ctx: Context, p: Profile): Tunnel = when (p.protocol) {

@@ -33,9 +33,10 @@ object ConfigCodec {
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
     private fun unb64(s: String) = Base64.decode(s, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
-    fun export(profiles: List<Profile>, targetId: String?, locked: Boolean): String {
+    fun export(profiles: List<Profile>, targetId: String?, locked: Boolean, days: Int = 0): String {
+        val exp = if (days > 0) System.currentTimeMillis() + days * 86_400_000L else 0L
         val target = targetId?.trim().orEmpty()
-        val arr = JSONArray(); profiles.forEach { arr.put(it.copy(locked = locked || it.locked, remote = false).toJson()) }
+        val arr = JSONArray(); profiles.forEach { arr.put(it.copy(locked = locked || it.locked, remote = false, expiresAt = if (exp > 0L) exp else it.expiresAt).toJson()) }
         val body = JSONObject().put("created", System.currentTimeMillis()).put("profiles", arr).toString().toByteArray()
         val header = JSONObject().put("v", 1).put("t", target).toString().toByteArray()
         val salt = ByteArray(16).also { rnd.nextBytes(it) }
@@ -62,10 +63,13 @@ object ConfigCodec {
             c.updateAAD(headerBytes)
             val body = JSONObject(String(c.doFinal(blob, 28, blob.size - 28)))
             val a = body.getJSONArray("profiles")
-            return (0 until a.length()).map {
+            val all = (0 until a.length()).map {
                 // nouvel id local pour éviter les collisions
                 Profile.fromJson(a.getJSONObject(it)).copy(id = java.util.UUID.randomUUID().toString(), remote = false)
             }
+            val valid = all.filterNot { it.isExpired() }
+            if (all.isNotEmpty() && valid.isEmpty()) throw ConfigException("Cette configuration a expiré.")
+            return valid
         } catch (e: ConfigException) { throw e }
         catch (e: GeneralSecurityException) { throw ConfigException("Configuration altérée ou clé incompatible.") }
         catch (e: Exception) { throw ConfigException("Fichier .archivpn illisible.") }

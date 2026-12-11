@@ -50,7 +50,8 @@ class SshTunnel(private val ctx: Context, private val p: Profile) : Tunnel {
             override fun getInputStream(so: Socket?): InputStream = tin!!
             override fun getOutputStream(so: Socket?): OutputStream = tout!!
         })
-        s.setServerAliveInterval(15000)
+        s.setServerAliveInterval(10000)
+        s.setServerAliveCountMax(2)
         s.connect(20000)
         session = s
         server = SocksServer("127.0.0.1", Tunnel.SOCKS_PORT) { h, port ->
@@ -167,7 +168,9 @@ class SshTunnel(private val ctx: Context, private val p: Profile) : Tunnel {
         return status
     }
 
-    private fun note(msg: String) = Log.i("Archivpn", msg)
+    private fun note(msg: String) { Log.i("Archivpn", msg); com.archivpn.app.data.AppLog.add(msg) }
+
+    override fun isAlive(): Boolean = session?.isConnected == true
 
     override fun stop() {
         runCatching { server?.stop() }; runCatching { session?.disconnect() }; runCatching { dnstt?.destroy() }

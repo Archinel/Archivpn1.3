@@ -22,15 +22,18 @@ data class Profile(
     val v2json: String = "",
     val dnsDomain: String = "", val dnsPubKey: String = "", val dnsResolver: String = "",
     val locked: Boolean = false,
-    val remote: Boolean = false
+    val remote: Boolean = false,
+    val expiresAt: Long = 0L          // 0 = illimitée, sinon date d'expiration (epoch ms)
 ) {
+    fun isExpired(now: Long = System.currentTimeMillis()): Boolean = expiresAt > 0L && now > expiresAt
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("name", name); put("protocol", protocol.name)
         put("host", host); put("port", port); put("sni", sni); put("payload", payload)
         put("proxyHost", proxyHost); put("proxyPort", proxyPort)
         put("user", user); put("pass", pass); put("v2json", v2json)
         put("dnsDomain", dnsDomain); put("dnsPubKey", dnsPubKey); put("dnsResolver", dnsResolver)
-        put("locked", locked); put("remote", remote)
+        put("locked", locked); put("remote", remote); put("expiresAt", expiresAt)
     }
 
     companion object {
@@ -45,7 +48,8 @@ data class Profile(
             user = o.optString("user"), pass = o.optString("pass"), v2json = o.optString("v2json"),
             dnsDomain = o.optString("dnsDomain"), dnsPubKey = o.optString("dnsPubKey"),
             dnsResolver = o.optString("dnsResolver"),
-            locked = o.optBoolean("locked", false), remote = o.optBoolean("remote", false)
+            locked = o.optBoolean("locked", false), remote = o.optBoolean("remote", false),
+            expiresAt = o.optLong("expiresAt", 0L)
         )
     }
 }

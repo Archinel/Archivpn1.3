@@ -35,5 +35,7 @@ class XrayTunnel(private val ctx: Context, private val p: Profile) : Tunnel {
         return root
     }
 
+    override fun isAlive(): Boolean = proc?.isAlive == true
+
     override fun stop() { runCatching { proc?.destroy() }; proc = null }
 }
