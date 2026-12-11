@@ -40,15 +40,30 @@ jobs:
           python3 - <<'PY'
           import pathlib
           root = pathlib.Path("app/src/main/java")
+          def rep(name, old, new):
+              for f in root.rglob(name):
+                  t = f.read_text()
+                  if old in t:
+                      f.write_text(t.replace(old, new))
+                      print("OK  ", name, "|", old[:40])
+                  else:
+                      print("MISS", name, "|", old[:40])
           for f in root.rglob("*.kt"):
               t = f.read_text()
-              o = t
-              t = t.replace("catch (_: ", "catch (ignored: ")
-              t = t.replace("val u = up\n", "val u = up!!\n")
-              t = t.replace('if (Build.VERSION.SDK_INT >= 33) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)', "stopForeground(STOP_FOREGROUND_REMOVE)")
-              if t != o:
-                  f.write_text(t)
-                  print("patch", f)
+              n = t.replace("catch (_: ", "catch (ignored: ")
+              if n != t:
+                  f.write_text(n)
+          rep("Screens.kt", "import androidx.compose.runtime.*\n", "import androidx.compose.runtime.*\nimport androidx.compose.runtime.saveable.rememberSaveable\n")
+          rep("Screens.kt", "mutableIntStateOf(0)", "mutableStateOf(0)")
+          rep("AppInstance.kt", ".toInt(16) }", ".toInt(16).toByte() }")
+          rep("SocksServer.kt", "val cn = conn\n", "val cn: Conn = checkNotNull(conn)\n")
+          rep("SocksServer.kt", "runCatching { cn.close() }", "runCatching { cn.close.invoke() }")
+          rep("ShareProxy.kt", "val out = up.getOutputStream()", "val out = up!!.getOutputStream()")
+          rep("ShareProxy.kt", "val u = up\n", "val u: Socket = checkNotNull(up)\n")
+          rep("ConfigCodec.kt", "fun import(", "fun importCfg(")
+          rep("ConfigCodec.kt", "{ import(text, myId) }", "{ importCfg(text, myId) }")
+          rep("MainViewModel.kt", "ConfigCodec.import(", "ConfigCodec.importCfg(")
+          rep("ArchivpnVpnService.kt", 'if (Build.VERSION.SDK_INT >= 33) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)', "stopForeground(STOP_FOREGROUND_REMOVE)")
           PY
 
       - name: Generer les icones
