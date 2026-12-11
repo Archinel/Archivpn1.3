@@ -88,11 +88,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
+          cache: false
 
-      - name: Compiler dnstt-client
+      - name: Compiler dnstt-client (optionnel)
         continue-on-error: true
         run: |
-          git clone --depth 1 https://www.bamsoftware.com/git/dnstt.git /tmp/dnstt
+          for i in 1 2 3; do
+            git clone --depth 1 https://www.bamsoftware.com/git/dnstt.git /tmp/dnstt && break
+            sleep 5
+          done
           cd /tmp/dnstt/dnstt-client
           mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdnstt.so" .
@@ -111,7 +115,13 @@ jobs:
           ARCHIVPN_SECRET: ${{ secrets.ARCHIVPN_SECRET }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: gradle assembleDebug --stacktrace
+        run: |
+          gradle assembleDebug --console=plain --stacktrace > build.log 2>&1 && exit 0
+          grep -E "^e: |What went wrong|error:|Execution failed" -A3 build.log | head -40 > errors.txt || true
+          cat errors.txt
+          MSG=$(sed 's/%/%25/g' errors.txt | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Erreurs Gradle::$MSG"
+          exit 1
 
       - uses: actions/upload-artifact@v4
         with:
@@ -128,7 +138,7 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease --stacktrace
+        run: gradle assembleRelease --console=plain --stacktrace
 
       - uses: actions/upload-artifact@v4
         if: ${{ github.event.inputs.release == 'true' }}
