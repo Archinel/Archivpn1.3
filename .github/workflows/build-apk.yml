@@ -35,6 +35,22 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Corriger le code Kotlin
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          root = pathlib.Path("app/src/main/java")
+          for f in root.rglob("*.kt"):
+              t = f.read_text()
+              o = t
+              t = t.replace("catch (_: ", "catch (ignored: ")
+              t = t.replace("val u = up\n", "val u = up!!\n")
+              t = t.replace('if (Build.VERSION.SDK_INT >= 33) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)', "stopForeground(STOP_FOREGROUND_REMOVE)")
+              if t != o:
+                  f.write_text(t)
+                  print("patch", f)
+          PY
+
       - name: Generer les icones
         run: |
           pip install pillow
@@ -117,7 +133,8 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           gradle assembleDebug --console=plain --stacktrace > build.log 2>&1 && exit 0
-          grep -E "^e: |What went wrong|error:|Execution failed" -A3 build.log | head -40 > errors.txt || true
+          grep -E "^e: " build.log | sed 's#file:///[^ ]*/app/src/main/java/##' | head -40 > errors.txt || true
+          [ -s errors.txt ] || grep -E "What went wrong" -A4 build.log | head -20 > errors.txt || true
           cat errors.txt
           MSG=$(sed 's/%/%25/g' errors.txt | awk '{printf "%s%%0A", $0}')
           echo "::error title=Erreurs Gradle::$MSG"
