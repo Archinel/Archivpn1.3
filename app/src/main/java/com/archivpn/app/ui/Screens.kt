@@ -58,7 +58,8 @@ fun AppRoot(vm: MainViewModel, onConnect: () -> Unit, onDisconnect: () -> Unit,
         bottomBar = {
             NavigationBar(containerColor = CardBg) {
                 listOf("Accueil" to Icons.Default.PowerSettingsNew, "Profils" to Icons.Default.Dns,
-                    "Partage" to Icons.Default.Wifi, "Compte" to Icons.Default.AdminPanelSettings)
+                    "Partage" to Icons.Default.Wifi, "Contact" to Icons.Default.Chat,
+                    "Compte" to Icons.Default.AdminPanelSettings)
                     .forEachIndexed { i, (l, ic) ->
                         NavigationBarItem(selected = tab == i, onClick = { tab = i },
                             icon = { Icon(ic, l) }, label = { Text(l) })
@@ -71,6 +72,7 @@ fun AppRoot(vm: MainViewModel, onConnect: () -> Unit, onDisconnect: () -> Unit,
                 0 -> HomeScreen(vm, onConnect, onDisconnect)
                 1 -> ProfilesScreen(vm, onPickFile)
                 2 -> ShareScreen()
+                3 -> ContactScreen()
                 else -> AccountScreen(vm, onSaveFile)
             }
         }
