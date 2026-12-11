@@ -1,17 +1,18 @@
 package com.archivpn.app.tunnel
 
 import android.content.Context
+import android.util.Log
 import com.archivpn.app.data.Profile
 import com.archivpn.app.data.Protocol
 import com.jcraft.jsch.ChannelDirectTCPIP
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.PushbackInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -19,11 +20,15 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 /**
- * Transport -> [proxy HTTP éventuel] -> [TLS/SNI éventuel] -> [payload] -> SSH -> SOCKS5 local (direct-tcpip).
+ * Transport -> [proxy HTTP éventuel] -> [TLS/SNI éventuel] -> [payload multi-requêtes] -> SSH -> SOCKS5 local (direct-tcpip).
  *  - SSH_PAYLOAD : TCP direct vers host:port, payload optionnel
  *  - HTTP_PAYLOAD: connexion au proxy distant (proxyHost:proxyPort), payload ([host_port]=host:port SSH)
  *  - SNI_TLS     : TLS avec SNI personnalisé (certificat non vérifié : domaines "fronting"), puis SSH
  *  - DNS_TUNNEL  : lance dnstt-client (libdnstt.so) -> 127.0.0.1:7000, SSH par-dessus
+ *
+ * Payload : chaque requête (séparée par une ligne vide) est envoyée l'une après l'autre.
+ * Toutes les réponses HTTP (200, 301, 302, 101, ...) sont acceptées et ignorées ; seule la
+ * couche SSH décide ensuite si la connexion est bonne.
  */
 class SshTunnel(private val ctx: Context, private val p: Profile) : Tunnel {
     private var session: Session? = null
@@ -95,24 +100,27 @@ class SshTunnel(private val ctx: Context, private val p: Profile) : Tunnel {
         val pin = PushbackInputStream(s.getInputStream(), 16384)
         val out = s.getOutputStream()
         if (p.payload.isNotBlank()) {
-            out.write(Payload.build(p.payload, p.host, p.port).toByteArray(Charsets.ISO_8859_1)); out.flush()
-            s.soTimeout = 10000
-            val buf = ByteArray(8192)
-            val n = pin.read(buf)
-            if (n > 0) {
-                if (String(buf, 0, minOf(n, 5)) == "HTTP/") {
-                    // consomme la réponse HTTP jusqu'à \r\n\r\n ; le reste appartient à SSH
-                    val acc = ByteArrayOutputStream(); acc.write(buf, 0, n)
-                    var data = acc.toByteArray(); var end = indexOfEnd(data)
-                    while (end < 0) {
-                        val m = pin.read(buf); if (m < 0) throw java.io.IOException("Réponse proxy incomplète")
-                        acc.write(buf, 0, m); data = acc.toByteArray(); end = indexOfEnd(data)
+            val full = Payload.build(p.payload, p.host, p.port)
+            // une requête = un bloc terminé par une ligne vide
+            val requests = full.split("\r\n\r\n")
+                .map { it.trim('\r', '\n') }
+                .filter { it.isNotEmpty() }
+                .map { it + "\r\n\r\n" }
+
+            for ((i, req) in requests.withIndex()) {
+                val last = i == requests.lastIndex
+                out.write(req.toByteArray(Charsets.ISO_8859_1)); out.flush()
+                s.soTimeout = if (last) 10000 else 3000
+                val r = readPayloadResponse(pin)
+                note(
+                    when (r) {
+                        null -> "Requete ${i + 1}/${requests.size}: pas de reponse (on continue)"
+                        -1 -> "Requete ${i + 1}/${requests.size}: banniere SSH recue"
+                        0 -> "Requete ${i + 1}/${requests.size}: donnees non HTTP (transmises au SSH)"
+                        else -> "Requete ${i + 1}/${requests.size}: reponse HTTP $r (acceptee)"
                     }
-                    val status = String(data, 0, data.indexOf('\n'.code.toByte()).coerceAtLeast(0)).trim()
-                    if (!status.contains(" 200") && !status.contains(" 101"))
-                        throw java.io.IOException("Proxy: $status")
-                    if (end < data.size) pin.unread(data, end, data.size - end)
-                } else pin.unread(buf, 0, n)   // bannière SSH directe
+                )
+                if (r == -1 || r == 0) break   // le serveur parle déjà SSH : on arrête l'envoi
             }
             s.soTimeout = 0
         }
@@ -120,11 +128,46 @@ class SshTunnel(private val ctx: Context, private val p: Profile) : Tunnel {
         return s
     }
 
-    private fun indexOfEnd(d: ByteArray): Int {
-        for (i in 0..d.size - 4)
-            if (d[i] == 13.toByte() && d[i + 1] == 10.toByte() && d[i + 2] == 13.toByte() && d[i + 3] == 10.toByte()) return i + 4
-        return -1
+    /**
+     * Lit une réponse HTTP sans jamais échouer sur le code.
+     * Retourne : null = rien reçu, -1 = bannière SSH, 0 = autres données (remises au flux),
+     * sinon le code HTTP. Les octets qui appartiennent au SSH sont toujours remis dans le flux.
+     */
+    private fun readPayloadResponse(pin: PushbackInputStream): Int? {
+        val sb = StringBuilder()
+        try {
+            while (sb.length < 32768) {
+                val b = pin.read()
+                if (b < 0) break
+                sb.append(b.toChar())
+                if (sb.length == 5) {
+                    if (sb.startsWith("SSH-")) {
+                        pin.unread(sb.toString().toByteArray(Charsets.ISO_8859_1)); return -1
+                    }
+                    if (!sb.startsWith("HTTP/")) {
+                        pin.unread(sb.toString().toByteArray(Charsets.ISO_8859_1)); return 0
+                    }
+                }
+                if (sb.endsWith("\r\n\r\n")) break
+            }
+        } catch (_: SocketTimeoutException) {
+            if (sb.isEmpty()) return null
+        }
+        if (sb.isEmpty()) return null
+        val head = sb.toString()
+        val status = head.lineSequence().firstOrNull()
+            ?.split(" ")?.getOrNull(1)?.toIntOrNull() ?: return null
+
+        // Saute le corps éventuel d'une réponse 301/302/200 (jamais pour un 101)
+        if (status != 101) {
+            var left = Regex("(?i)content-length:\\s*(\\d+)").find(head)
+                ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            try { while (left > 0 && pin.read() != -1) left-- } catch (_: SocketTimeoutException) {}
+        }
+        return status
     }
+
+    private fun note(msg: String) = Log.i("Archivpn", msg)
 
     override fun stop() {
         runCatching { server?.stop() }; runCatching { session?.disconnect() }; runCatching { dnstt?.destroy() }
