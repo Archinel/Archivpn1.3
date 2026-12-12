@@ -30,6 +30,11 @@ object KillSwitchState {
     val blocking = MutableStateFlow(false)
 }
 
+/** Heure (epoch ms) du début de la session VPN, 0 si non connecté. Sert au chronomètre de l'accueil. */
+object SessionInfo {
+    val since = MutableStateFlow(0L)
+}
+
 /**
  * Service VPN d'Archivpn :
  *  - tentatives multiples à la connexion
@@ -195,6 +200,7 @@ class ArchiVpnService : VpnService() {
 
         connectedAt = System.currentTimeMillis()
         KillSwitchState.blocking.value = false
+        if (SessionInfo.since.value == 0L) SessionInfo.since.value = System.currentTimeMillis()
         VpnStatus.message.value = ""
         VpnStatus.state.value = VpnState.CONNECTED
         foreground("Connecte : " + profile.name)
@@ -332,6 +338,7 @@ class ArchiVpnService : VpnService() {
         unregisterNetwork()
         cleanupAttempt(false)
         KillSwitchState.blocking.value = false
+        SessionInfo.since.value = 0L
         com.archivpn.app.share.ShareProxy.stop()
         VpnStatus.message.value = msg
         VpnStatus.state.value = st

@@ -3,16 +3,18 @@
 package com.archivpn.app.ui
 
 import android.content.ClipData
-import android.content.Intent
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AColor
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -22,141 +24,99 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.archivpn.app.data.AppSettings
 import com.archivpn.app.data.Profile
 import com.archivpn.app.data.Protocol
-import com.archivpn.app.data.Stats
 import com.archivpn.app.remote.RemoteApi
 import com.archivpn.app.remote.RemoteState
 import com.archivpn.app.share.ShareProxy
+import com.archivpn.app.tunnel.ServerPing
 import com.archivpn.app.vpn.VpnState
 import com.archivpn.app.vpn.VpnStatus
-import com.archivpn.app.vpn.KillSwitchState
-import com.archivpn.app.data.AppSettings
-import com.archivpn.app.tunnel.ServerPing
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
 
 private fun clip(c: Context, text: String) {
     (c.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("archivpn", text))
 }
 
+private data class TabSpec(val label: String, val icon: ImageVector)
+
+// ------------------------------------------------------------------ NAVIGATION
 @Composable
 fun AppRoot(vm: MainViewModel, onConnect: () -> Unit, onDisconnect: () -> Unit,
             onPickFile: () -> Unit, onSaveFile: (String) -> Unit) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(0) }
     val snack = remember { SnackbarHostState() }
     val msg by vm.msg.collectAsState()
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.msg.value = null } }
+    val tabs = listOf(
+        TabSpec("Accueil", Icons.Default.PowerSettingsNew),
+        TabSpec("Profils", Icons.Default.Dns),
+        TabSpec("Partage", Icons.Default.Wifi),
+        TabSpec("Journal", Icons.Default.Description),
+        TabSpec("Contact", Icons.Default.Chat),
+        TabSpec("Compte", Icons.Default.AdminPanelSettings)
+    )
     Scaffold(
         containerColor = Bg,
-        snackbarHost = { SnackbarHost(snack) },
+        snackbarHost = { SnackbarHost(snack) { d -> Snackbar(d, containerColor = Raised, contentColor = Ivory, actionColor = Gold) } },
         bottomBar = {
-            NavigationBar(containerColor = CardBg) {
-                listOf("Accueil" to Icons.Default.PowerSettingsNew, "Profils" to Icons.Default.Dns,
-                    "Partage" to Icons.Default.Wifi, "Logs" to Icons.Default.Description,
-                    "Contact" to Icons.Default.Chat, "Compte" to Icons.Default.AdminPanelSettings)
-                    .forEachIndexed { i, (l, ic) ->
-                        NavigationBarItem(selected = tab == i, onClick = { tab = i },
-                            icon = { Icon(ic, l) }, label = { Text(l) })
-                    }
+            NavigationBar(containerColor = Color(0xFF0D1730), tonalElevation = 0.dp) {
+                tabs.forEachIndexed { i, t ->
+                    NavigationBarItem(
+                        selected = tab == i, onClick = { tab = i },
+                        icon = { Icon(t.icon, t.label) },
+                        label = { Text(t.label, fontSize = 10.sp, maxLines = 1) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Gold, selectedTextColor = Gold, indicatorColor = Gold.copy(alpha = 0.16f),
+                            unselectedIconColor = Muted, unselectedTextColor = Muted
+                        )
+                    )
+                }
             }
         }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when (tab) {
-                0 -> HomeScreen(vm, onConnect, onDisconnect)
-                1 -> ProfilesScreen(vm, onPickFile)
-                2 -> ShareScreen()   // Logs puis Contact juste en dessous
-                3 -> LogScreen()
-                4 -> ContactScreen()
-                else -> AccountScreen(vm, onSaveFile)
-            }
-        }
-    }
-}
-
-@Composable
-fun NeonCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CardBg).padding(16.dp), content = content)
-}
-
-// ------------------------------------------------------------------ ACCUEIL
-@Composable
-fun HomeScreen(vm: MainViewModel, onConnect: () -> Unit, onDisconnect: () -> Unit) {
-    val state by VpnStatus.state.collectAsState()
-    val message by VpnStatus.message.collectAsState()
-    val s by Stats.live.collectAsState()
-    val profiles by vm.profiles.collectAsState()
-    val sel by vm.selectedId.collectAsState()
-    val rs by vm.remoteState.collectAsState()
-    val blocking by KillSwitchState.blocking.collectAsState()
-    val color = when (state) { VpnState.CONNECTED -> Green; VpnState.CONNECTING -> Neon; VpnState.ERROR -> Red; else -> Color.Gray }
-    val label = when (state) { VpnState.CONNECTED -> "CONNECTÉ"; VpnState.CONNECTING -> "CONNEXION…"; VpnState.ERROR -> "ERREUR"; else -> "DÉCONNECTÉ" }
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Archivpn", fontSize = 28.sp, fontWeight = FontWeight.Black, color = Neon)
-        if (rs.maintenance || rs.message.isNotBlank())
-            NeonCard { Text(if (rs.maintenance) "🛠 Maintenance : ${rs.message}" else "📢 ${rs.message}", color = Magenta) }
-        NeonCard(Modifier, ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(12.dp).clip(CircleShape).background(color)); Spacer(Modifier.width(8.dp))
-                Text(label, color = color, fontWeight = FontWeight.Bold)
-            }
-            if (message.isNotBlank() && state != VpnState.CONNECTED) Text(message, color = Red, fontSize = 13.sp)
-            Spacer(Modifier.height(12.dp))
-            Button(
-                onClick = { if (state == VpnState.IDLE || state == VpnState.ERROR) onConnect() else onDisconnect() },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = if (state == VpnState.CONNECTED) Red else Neon)
-            ) { Text(if (state == VpnState.IDLE || state == VpnState.ERROR) "SE CONNECTER" else "DÉCONNECTER", fontWeight = FontWeight.Bold) }
-            if (blocking) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) { Text("Débloquer internet (quitter le kill switch)") }
-            }
-        }
-        Text("Profil", color = Color.Gray)
-        if (profiles.isEmpty()) Text("Aucun profil : ajoutez-en ou importez une config .archivpn dans l'onglet Profils.", color = Color.Gray)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(profiles) { p ->
-                FilterChip(selected = (sel ?: profiles.first().id) == p.id, onClick = { vm.select(p.id) },
-                    enabled = state == VpnState.IDLE || state == VpnState.ERROR,
-                    label = { Text((if (p.locked) "🔒 " else "") + p.name + (if (p.isExpired()) " (expiré)" else "") + if (vm.isDisabled(p)) " (off)" else "") })
-            }
-        }
-        NeonCard {
-            Text("Débit en direct", color = Color.Gray)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column { Text("▲ Upload", color = Magenta); Text(Stats.fmtSpeed(s.speedUp), fontSize = 22.sp, fontWeight = FontWeight.Bold) }
-                Column(horizontalAlignment = Alignment.End) { Text("▼ Download", color = Neon); Text(Stats.fmtSpeed(s.speedDown), fontSize = 22.sp, fontWeight = FontWeight.Bold) }
-            }
-        }
-        NeonCard {
-            Text("Consommation", color = Color.Gray)
-            listOf("Session" to (s.sessionUp to s.sessionDown), "Aujourd'hui" to (s.todayUp to s.todayDown), "Total" to (s.totalUp to s.totalDown))
-                .forEach { (n, v) ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(n); Text("▲ ${Stats.fmtBytes(v.first)}   ▼ ${Stats.fmtBytes(v.second)}")
-                    }
+            Crossfade(targetState = tab, animationSpec = tween(180), label = "tab") { t ->
+                when (t) {
+                    0 -> HomeScreen(vm, onConnect, onDisconnect)
+                    1 -> ProfilesScreen(vm, onPickFile)
+                    2 -> ShareScreen()   // Journal puis Contact juste en dessous
+                    3 -> LogsPage()
+                    4 -> ContactScreen()
+                    else -> AccountScreen(vm, onSaveFile)
                 }
-            TextButton(onClick = { Stats.reset() }) { Text("Réinitialiser les compteurs") }
+            }
         }
     }
 }
 
 // ------------------------------------------------------------------ PROFILS
+private fun protocolIcon(p: Protocol): ImageVector = when (p) {
+    Protocol.HTTP_PAYLOAD -> Icons.Default.Language
+    Protocol.SNI_TLS -> Icons.Default.Lock
+    Protocol.DNS_TUNNEL -> Icons.Default.Dns
+    Protocol.V2RAY -> Icons.Default.Bolt
+    Protocol.SSH_PAYLOAD -> Icons.Default.Terminal
+}
+
 @Composable
 fun ProfilesScreen(vm: MainViewModel, onPickFile: () -> Unit) {
     val profiles by vm.profiles.collectAsState()
@@ -172,46 +132,90 @@ fun ProfilesScreen(vm: MainViewModel, onPickFile: () -> Unit) {
         }
     }
     LaunchedEffect(profiles.size) { testAll() }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Profils", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Neon)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { editing = Profile(name = "Nouveau") }) { Text("Ajouter") }
-            OutlinedButton(onClick = onPickFile) { Text("Fichier") }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        ScreenHeader("Profils", "Vos serveurs et configurations")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { editing = Profile(name = "Nouveau") }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Ajouter")
+            }
+            OutlinedButton(onClick = onPickFile, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Fichier")
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 vm.importText(cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty())
-            }) { Text("Coller") }
-            OutlinedButton(onClick = { testAll() }) { Text("Ping") }
+            }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.ContentPaste, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Coller")
+            }
+            OutlinedButton(onClick = { testAll() }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.NetworkCheck, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Tester")
+            }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(profiles) { p ->
-                NeonCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text((if (p.locked) "🔒 " else "") + p.name, fontWeight = FontWeight.Bold)
-                            Text(p.protocol.label, color = Neon, fontSize = 12.sp)
-                            val ms = pings[p.id]
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(
-                                    when { ms == null -> Color.Gray; ms == -2L -> Color.Gray; ms < 0L -> Red; ms < 400L -> Green; else -> Magenta }))
-                                Spacer(Modifier.width(6.dp))
-                                Text(when { ms == null -> "test..."; ms == -2L -> "ping non applicable"; ms < 0L -> "injoignable"; else -> "$ms ms" },
-                                    fontSize = 12.sp, color = Color.Gray)
-                            }
-                            if (p.expiresAt > 0L)
-                                Text(if (p.isExpired()) "Expiré" else "Expire le " + SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(p.expiresAt)),
-                                    fontSize = 12.sp, color = if (p.isExpired()) Red else Magenta)
-                            // Paramètres masqués si verrouillé
-                            Text(if (p.locked) "Hôte, port, SNI, payload, identifiants masqués" else "${p.host}:${p.port}", color = Color.Gray, fontSize = 12.sp)
-                        }
-                        if (!p.locked) IconButton(onClick = { editing = p }) { Icon(Icons.Default.Edit, "Modifier") }
-                        if (!p.remote) IconButton(onClick = { vm.delete(p.id) }) { Icon(Icons.Default.Delete, "Supprimer", tint = Red) }
-                    }
+        if (profiles.isEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Default.Dns, null, tint = Muted, modifier = Modifier.size(40.dp))
+                Spacer(Modifier.height(12.dp))
+                Text("Aucun profil pour l'instant", style = MaterialTheme.typography.titleMedium, color = Ivory)
+                Text(
+                    "Ajoutez un serveur ou importez la configuration envoyée par l'administrateur.",
+                    style = MaterialTheme.typography.bodyMedium, color = Muted,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        } else {
+            NeonCard {
+                profiles.forEachIndexed { i, p ->
+                    if (i > 0) HairlineDivider()
+                    ProfileRow(p, pings[p.id], onEdit = { editing = p }, onDelete = { vm.delete(p.id) })
                 }
             }
         }
     }
     editing?.let { p -> ProfileDialog(p, onDismiss = { editing = null }, onSave = { vm.save(it); editing = null }) }
+}
+
+@Composable
+private fun ProfileRow(p: Profile, ms: Long?, onEdit: () -> Unit, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Raised), contentAlignment = Alignment.Center) {
+            Icon(protocolIcon(p.protocol), null, tint = Gold, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(p.name, style = MaterialTheme.typography.titleMedium, color = Ivory)
+                if (p.locked) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Default.Lock, "Verrouillé", tint = Muted, modifier = Modifier.size(14.dp))
+                }
+            }
+            Text(p.protocol.label, style = MaterialTheme.typography.bodySmall, color = Muted)
+            val dot = when { ms == null -> Muted; ms == -2L -> Muted; ms < 0L -> Red; ms < 400L -> Green; else -> Gold }
+            val txt = when { ms == null -> "test en cours…"; ms == -2L -> "test non applicable"; ms < 0L -> "injoignable"; else -> "$ms ms" }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+                Spacer(Modifier.width(6.dp))
+                Text(txt, style = MaterialTheme.typography.bodySmall, color = dot)
+            }
+            if (p.expiresAt > 0L)
+                Text(
+                    if (p.isExpired()) "Expirée" else "Valable jusqu'au " + SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(p.expiresAt)),
+                    style = MaterialTheme.typography.bodySmall, color = if (p.isExpired()) Red else Gold
+                )
+            Text(
+                if (p.locked) "Paramètres masqués par l'administrateur" else "${p.host}:${p.port}",
+                style = MaterialTheme.typography.bodySmall, color = Muted
+            )
+        }
+        if (!p.locked) IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Modifier", tint = Muted) }
+        if (!p.remote) IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Supprimer", tint = Red) }
+    }
 }
 
 @Composable
@@ -262,22 +266,52 @@ fun ProfileDialog(init: Profile, onDismiss: () -> Unit, onSave: (Profile) -> Uni
 fun ShareScreen() {
     val st by ShareProxy.state.collectAsState()
     val vpn by VpnStatus.state.collectAsState()
+    val ctx = LocalContext.current
     var port by remember { mutableStateOf("8080") }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Partage de connexion", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Neon)
-        Text("1) Activez le point d'accès Wi-Fi d'Android. 2) Démarrez le proxy. 3) Sur l'autre appareil, réglez le proxy HTTP sur l'adresse ci-dessous.", color = Color.Gray, fontSize = 13.sp)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        ScreenHeader("Partage", "Prêtez votre connexion VPN à vos autres appareils")
         NeonCard {
-            OutlinedTextField(port, { port = it.filter(Char::isDigit) }, label = { Text("Port d'écoute") }, singleLine = true, enabled = !st.active)
-            Spacer(Modifier.height(10.dp))
-            Button(enabled = vpn == VpnState.CONNECTED || st.active, modifier = Modifier.fillMaxWidth(), onClick = {
-                if (st.active) ShareProxy.stop() else ShareProxy.start(port.toIntOrNull() ?: 8080)
-            }) { Text(if (st.active) "Arrêter le partage" else "Démarrer le partage") }
-            if (vpn != VpnState.CONNECTED && !st.active) Text("Connectez d'abord le VPN.", color = Magenta, fontSize = 12.sp)
+            listOf(
+                "Activez le point d'accès Wi-Fi d'Android.",
+                "Démarrez le partage ci-dessous.",
+                "Sur l'autre appareil, réglez le proxy HTTP sur l'adresse affichée."
+            ).forEachIndexed { i, step ->
+                Row(verticalAlignment = Alignment.Top) {
+                    Box(Modifier.size(24.dp).border(1.dp, Gold, CircleShape), contentAlignment = Alignment.Center) {
+                        Text("${i + 1}", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(step, style = MaterialTheme.typography.bodyMedium, color = Ivory)
+                }
+            }
         }
         NeonCard {
-            Text("État : " + if (st.active) "ACTIF" else "inactif", color = if (st.active) Green else Color.Gray, fontWeight = FontWeight.Bold)
-            if (st.active) { Text("Adresse : ${st.ip}:${st.port}", fontSize = 18.sp); Text("Appareils : ${st.clients}   Requêtes relayées : ${st.requests}") }
-            if (st.error.isNotBlank()) Text(st.error, color = Red)
+            OutlinedTextField(
+                port, { port = it.filter(Char::isDigit) }, label = { Text("Port d'écoute") },
+                singleLine = true, enabled = !st.active, modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                enabled = vpn == VpnState.CONNECTED || st.active, modifier = Modifier.fillMaxWidth(),
+                onClick = { if (st.active) ShareProxy.stop() else ShareProxy.start(port.toIntOrNull() ?: 8080) }
+            ) { Text(if (st.active) "Arrêter le partage" else "Démarrer le partage") }
+            if (vpn != VpnState.CONNECTED && !st.active)
+                Text("Connectez d'abord le VPN.", style = MaterialTheme.typography.bodySmall, color = Gold)
+        }
+        NeonCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(if (st.active) Green else Muted))
+                Spacer(Modifier.width(8.dp))
+                Text(if (st.active) "Partage actif" else "Partage inactif", style = MaterialTheme.typography.titleMedium, color = Ivory)
+            }
+            if (st.active) {
+                Text("${st.ip}:${st.port}", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Gold)
+                Text("${st.clients} appareil(s) connecté(s), ${st.requests} requêtes relayées", style = MaterialTheme.typography.bodySmall, color = Muted)
+                TextButton(onClick = { clip(ctx, "${st.ip}:${st.port}") }) { Text("Copier l'adresse") }
+            }
+            if (st.error.isNotBlank()) Text(st.error, color = Red, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -289,15 +323,23 @@ fun AccountScreen(vm: MainViewModel, onSaveFile: (String) -> Unit) {
     val id by vm.instanceId.collectAsState()
     val unlocked by vm.adminUnlocked.collectAsState()
     var pinDialog by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Compte", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Neon)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        ScreenHeader("Compte", "Votre installation et vos réglages")
         NeonCard {
-            Text("ID unique d'installation", color = Color.Gray)
-            Text(id, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            TextButton(onClick = { clip(ctx, id); vm.msg.value = "ID copié" }) { Text("Copier l'ID") }
+            SectionTitle("Identifiant de cette installation")
+            Text(id, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Ivory)
+            Text("Communiquez-le à l'administrateur pour recevoir une configuration réservée à cet appareil.", style = MaterialTheme.typography.bodySmall, color = Muted)
+            TextButton(onClick = { clip(ctx, id); vm.msg.value = "Identifiant copié" }) {
+                Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Copier l'identifiant")
+            }
         }
         SettingsCard()
-        if (!unlocked) Button(onClick = { pinDialog = true }, modifier = Modifier.fillMaxWidth()) { Text("Accès administrateur") }
+        if (!unlocked) OutlinedButton(onClick = { pinDialog = true }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.AdminPanelSettings, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Accès administrateur")
+        }
         else AdminPanel(vm, onSaveFile)
     }
     if (pinDialog) PinDialog(vm) { pinDialog = false }
@@ -340,7 +382,7 @@ fun AdminPanel(vm: MainViewModel, onSaveFile: (String) -> Unit) {
     var disabled by remember { mutableStateOf("") }
 
     NeonCard {
-        Text("Générateur de configuration chiffrée", fontWeight = FontWeight.Bold, color = Magenta)
+        SectionTitle("Générateur de configuration chiffrée")
         profiles.filter { !it.remote && !it.locked }.forEach { p ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(p.id in chosen, { chosen = if (it) chosen + p.id else chosen - p.id }); Text(p.name)
@@ -351,30 +393,30 @@ fun AdminPanel(vm: MainViewModel, onSaveFile: (String) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(lock, { lock = it }); Text("Masquer / verrouiller (isLocked)") }
         Button(onClick = { vm.generate(profiles.filter { it.id in chosen }, target, lock, days.toIntOrNull() ?: 0) }) { Text("Générer") }
         if (export.isNotBlank()) {
-            Text(export.take(80) + "…", fontSize = 11.sp, color = Color.Gray)
+            Text(export.take(80) + "…", fontSize = 11.sp, color = Muted)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { clip(ctx, export); vm.msg.value = "Copié" }) { Text("Copier") }
                 OutlinedButton(onClick = { onSaveFile(export) }) { Text(".archivpn") }
             }
             qr(export)?.let { Image(it.asImageBitmap(), "QR", Modifier.size(220.dp).background(Color.White)) }
-                ?: Text("Trop long pour un QR : utilisez le fichier ou le presse-papiers.", fontSize = 12.sp, color = Color.Gray)
+                ?: Text("Trop long pour un QR : utilisez le fichier ou le presse-papiers.", fontSize = 12.sp, color = Muted)
         }
     }
 
     NeonCard {
-        Text("Backend distant (Supabase)", fontWeight = FontWeight.Bold, color = Magenta)
-        if (!RemoteApi.configured) Text("SUPABASE_URL / SUPABASE_ANON_KEY non configurés (voir README).", color = Color.Gray)
+        SectionTitle("Serveur distant (Supabase)")
+        if (!RemoteApi.configured) Text("SUPABASE_URL / SUPABASE_ANON_KEY non configurés (voir README).", color = Muted)
         else if (!logged) {
             OutlinedTextField(email, { email = it }, label = { Text("Email admin") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(pass, { pass = it }, label = { Text("Mot de passe") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
             Button(onClick = { vm.adminLogin(email, pass) }) { Text("Connexion") }
         } else {
-            Text("Publier les profils cochés (cible/verrou ci-dessus) :", fontSize = 12.sp, color = Color.Gray)
+            Text("Publier les profils cochés (cible/verrou ci-dessus) :", fontSize = 12.sp, color = Muted)
             Button(onClick = { profiles.filter { it.id in chosen }.forEach { vm.publish(it, target, lock, days.toIntOrNull() ?: 0) } }) { Text("Publier") }
             servers.forEach { s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text(s.name); Text(if (s.target == null) "tous appareils" else "ciblé", fontSize = 11.sp, color = Color.Gray) }
+                    Column(Modifier.weight(1f)) { Text(s.name); Text(if (s.target == null) "tous appareils" else "ciblé", fontSize = 11.sp, color = Muted) }
                     Switch(s.enabled, { vm.toggleServer(s) })
                     IconButton(onClick = { vm.deleteServer(s) }) { Icon(Icons.Default.Delete, "Supprimer", tint = Red) }
                 }
@@ -391,6 +433,19 @@ fun AdminPanel(vm: MainViewModel, onSaveFile: (String) -> Unit) {
 
 // ------------------------------------------------------------------ RÉGLAGES
 @Composable
+private fun SettingRow(icon: ImageVector, title: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = Gold, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = Ivory)
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+        Switch(checked, onChange)
+    }
+}
+
+@Composable
 fun SettingsCard() {
     var auto by remember { mutableStateOf(AppSettings.autoReconnect) }
     var kill by remember { mutableStateOf(AppSettings.killSwitch) }
@@ -398,35 +453,36 @@ fun SettingsCard() {
     var count by remember { mutableStateOf(AppSettings.splitApps.size) }
     var picker by remember { mutableStateOf(false) }
     NeonCard {
-        Text("Réglages de connexion", fontWeight = FontWeight.Bold, color = Magenta)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Reconnexion automatique")
-                Text("Relance le tunnel si la connexion tombe ou si le réseau change.", fontSize = 11.sp, color = Color.Gray)
-            }
-            Switch(auto, { auto = it; AppSettings.autoReconnect = it })
+        SectionTitle("Réglages de connexion")
+        SettingRow(Icons.Default.Autorenew, "Reconnexion automatique", "Relance le tunnel si la connexion tombe ou si le réseau change.", auto) {
+            auto = it; AppSettings.autoReconnect = it
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Kill switch")
-                Text("Bloque tout internet si le VPN tombe, jusqu'à la reconnexion.", fontSize = 11.sp, color = Color.Gray)
-            }
-            Switch(kill, { kill = it; AppSettings.killSwitch = it })
+        HairlineDivider()
+        SettingRow(Icons.Default.Security, "Kill switch", "Bloque tout internet si le VPN tombe, jusqu'à la reconnexion.", kill) {
+            kill = it; AppSettings.killSwitch = it
         }
-        Text("Split tunneling", color = Color.Gray)
+        HairlineDivider()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Apps, null, tint = Gold, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text("Applications dans le VPN", style = MaterialTheme.typography.titleSmall, color = Ivory)
+                Text("Choisissez quelles applis passent par le tunnel.", style = MaterialTheme.typography.bodySmall, color = Muted)
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Tout" to 0, "Seulement" to 1, "Sauf" to 2).forEach { (l, m) ->
+            listOf("Toutes" to 0, "Seulement" to 1, "Sauf" to 2).forEach { (l, m) ->
                 FilterChip(selected = mode == m, onClick = { mode = m; AppSettings.splitMode = m }, label = { Text(l) })
             }
         }
         if (mode != 0) {
             Text(
-                if (mode == 1) "Seules les applis choisies passent par le VPN." else "Toutes les applis passent par le VPN sauf celles choisies.",
-                fontSize = 11.sp, color = Color.Gray
+                if (mode == 1) "Seules les applis choisies passent par le VPN." else "Toutes les applis passent par le VPN, sauf celles choisies.",
+                style = MaterialTheme.typography.bodySmall, color = Muted
             )
             OutlinedButton(onClick = { picker = true }) { Text("Choisir les applications ($count)") }
         }
-        Text("Les changements s'appliquent à la prochaine connexion.", fontSize = 11.sp, color = Color.Gray)
+        Text("Les changements s'appliquent à la prochaine connexion.", style = MaterialTheme.typography.bodySmall, color = Muted)
     }
     if (picker) AppPickerDialog { picker = false; count = AppSettings.splitApps.size }
 }
